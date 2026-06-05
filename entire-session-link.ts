@@ -52,19 +52,27 @@ function getGitRemote(cwd: string): { org: string; repo: string } | null {
 	}
 }
 
-function getSessionUrl(ctx: ExtensionCtx): string | undefined {
+type SessionLink =
+	| { url: string }
+	| { url?: undefined; reason: "no-session" | "no-remote" };
+
+function resolveSessionLink(ctx: ExtensionCtx): SessionLink {
+	// "No session" is distinct from "no repo": report each separately so the
+	// no-session case never surfaces as a repository error.
 	const id = ctx.sessionManager.getSessionId?.();
-	if (!id) return undefined;
+	if (!id) return { reason: "no-session" };
 
 	// Sessions on Entire are always repo-scoped. The individual-session route is
 	// /gh/:org/:repo/session/:sessionId (singular "session"); the plural
 	// /gh/:org/:repo/sessions/:branch route is a branch's session *list*.
 	// Without a repo there is no valid session URL to link to.
 	const remote = getGitRemote(ctx.cwd);
-	if (!remote) return undefined;
+	if (!remote) return { reason: "no-remote" };
 
 	const base = normalizeBaseUrl(process.env.ENTIRE_BASE_URL);
-	return `${base}/gh/${encodeURIComponent(remote.org)}/${encodeURIComponent(remote.repo)}/session/${encodeURIComponent(id)}`;
+	return {
+		url: `${base}/gh/${encodeURIComponent(remote.org)}/${encodeURIComponent(remote.repo)}/session/${encodeURIComponent(id)}`,
+	};
 }
 
 /** OSC 8 hyperlink (BEL-terminated, matching the trail-link extension). */
@@ -74,12 +82,12 @@ function hyperlink(url: string, label: string): string {
 
 function renderStatus(ctx: ExtensionCtx) {
 	if (!ctx.hasUI) return;
-	const url = getSessionUrl(ctx);
-	if (!url) {
+	const link = resolveSessionLink(ctx);
+	if (!link.url) {
 		ctx.ui.setStatus(STATUS_ID, undefined);
 		return;
 	}
-	ctx.ui.setStatus(STATUS_ID, ctx.ui.theme.fg("accent", hyperlink(url, "Session ↗")));
+	ctx.ui.setStatus(STATUS_ID, ctx.ui.theme.fg("accent", hyperlink(link.url, "Session ↗")));
 }
 
 export default function (pi: ExtensionAPI) {
@@ -90,16 +98,17 @@ export default function (pi: ExtensionAPI) {
 	pi.registerCommand("entire-session", {
 		description: "Show the Entire link for the current session",
 		handler: async (_args: string, ctx: ExtensionCtx) => {
-			const url = getSessionUrl(ctx);
-			if (!url) {
-				ctx.ui.notify(
-					"No Entire session link available — start a turn first, and run from a repo with a GitHub/Entire remote.",
-					"error",
-				);
+			const link = resolveSessionLink(ctx);
+			if (!link.url) {
+				const message =
+					link.reason === "no-session"
+						? "No persisted session yet — start a turn first."
+						: "No GitHub/Entire remote on this repo — can't build a session link.";
+				ctx.ui.notify(message, "error");
 				return;
 			}
 			renderStatus(ctx);
-			ctx.ui.notify(url, "info");
+			ctx.ui.notify(link.url, "info");
 		},
 	});
 }
