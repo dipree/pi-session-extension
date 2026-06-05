@@ -4,10 +4,9 @@
  * Shows a clickable link in the Pi footer that opens the current Pi session
  * on Entire (https://entire.io).
  *
- * The link is repo-scoped when an Entire/GitHub remote is detected:
- *   https://entire.io/gh/:org/:repo/sessions/:sessionId
- * and falls back to a bare session link otherwise:
- *   https://entire.io/sessions/:sessionId
+ * The link is repo-scoped (Entire has no bare, repo-less session route):
+ *   https://entire.io/gh/:org/:repo/session/:sessionId
+ * When no Entire/GitHub remote is detected, no link is shown.
  *
  * Configuration (env vars):
  * - ENTIRE_BASE_URL  Base URL of the Entire web app. Default: https://entire.io
@@ -57,12 +56,15 @@ function getSessionUrl(ctx: ExtensionCtx): string | undefined {
 	const id = ctx.sessionManager.getSessionId?.();
 	if (!id) return undefined;
 
-	const base = normalizeBaseUrl(process.env.ENTIRE_BASE_URL);
+	// Sessions on Entire are always repo-scoped. The individual-session route is
+	// /gh/:org/:repo/session/:sessionId (singular "session"); the plural
+	// /gh/:org/:repo/sessions/:branch route is a branch's session *list*.
+	// Without a repo there is no valid session URL to link to.
 	const remote = getGitRemote(ctx.cwd);
-	if (remote) {
-		return `${base}/gh/${encodeURIComponent(remote.org)}/${encodeURIComponent(remote.repo)}/sessions/${encodeURIComponent(id)}`;
-	}
-	return `${base}/sessions/${encodeURIComponent(id)}`;
+	if (!remote) return undefined;
+
+	const base = normalizeBaseUrl(process.env.ENTIRE_BASE_URL);
+	return `${base}/gh/${encodeURIComponent(remote.org)}/${encodeURIComponent(remote.repo)}/session/${encodeURIComponent(id)}`;
 }
 
 /** OSC 8 hyperlink (BEL-terminated, matching the trail-link extension). */
@@ -90,7 +92,10 @@ export default function (pi: ExtensionAPI) {
 		handler: async (_args: string, ctx: ExtensionCtx) => {
 			const url = getSessionUrl(ctx);
 			if (!url) {
-				ctx.ui.notify("No persisted session yet — start a turn first.", "error");
+				ctx.ui.notify(
+					"No Entire session link available — start a turn first, and run from a repo with a GitHub/Entire remote.",
+					"error",
+				);
 				return;
 			}
 			renderStatus(ctx);
